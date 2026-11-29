@@ -1,0 +1,31 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Generated benchmark data.
+# Ship the script that builds the corpus, not the corpus itself: anyone can
+# regenerate it with `python 1_data.py`, and redistributing scraped Q&A content
+# would raise licensing questions.
+data/
+
+# Vector store and model caches (large binaries, machine-specific)
+chroma_db/
+.chroma/
+*.sqlite3
+.cache/
+
+# Benchmark output
+bad_cases.json
+results/
+
+# Editor and OS noise
+.DS_Store
+.idea/
+.vscode/

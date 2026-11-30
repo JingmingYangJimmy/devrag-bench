@@ -20,22 +20,28 @@ empirical question, so this measures it.
 
 ## Results
 
+Corpus of 3,000 documents, 100 queries, CPU only.
+
 | Retriever | Hit Rate@5 | MRR | Mean latency |
 |---|---|---|---|
-| v1 dense vector | TODO | TODO | TODO |
+| v1 dense vector | 0.83 | 0.712 | TODO |
 | v2 hybrid (dense + BM25, RRF) | TODO | TODO | TODO |
 | v3 hybrid + cross-encoder rerank | TODO | TODO | TODO |
 
-Not yet measured -- stages 2 to 4 are unimplemented. See Status.
+Only the dense baseline is measured so far; stages 3 and 4 are unimplemented.
+Its full rank profile: Hit@1 0.63, Hit@3 0.78, Hit@5 0.83, MRR 0.712. Of the
+100 queries, 63 place the correct document first, 20 place it between second
+and fifth, and 13 miss the top ten entirely. Those 13 are where hybrid search
+and reranking have something to prove.
 
 ## Experiment design
 
-300 StackOverflow Python answers form the corpus. 30 of the questions those
+3,000 StackOverflow Python answers form the corpus. 100 of the questions those
 answers belong to become the test queries, and the grader knows which document
 answers each one. A retriever receives a query string and returns a ranked list
 of five document ids; the grader compares those ids against the answer key.
 
-Four decisions shape whether the resulting numbers mean anything.
+Five decisions shape whether the resulting numbers mean anything.
 
 **The corpus holds answers only.** The test queries are the stored questions
 verbatim, so indexing the question text alongside its answer would let BM25 find
@@ -52,15 +58,25 @@ a miss. That penalty is systematic rather than random, and it falls hardest on
 the retrievers that are good at surfacing relevant content. Only the
 highest-scored answer per `question_id` survives.
 
-**270 of the 300 documents are never the answer to anything.** They are the
+**2,900 of the 3,000 documents are never the answer to anything.** They are the
 distractors, and they are what makes the task hard. A corpus containing only the
-30 correct answers would be solved by chance 17% of the time and by any
+100 correct answers would be solved by chance most of the time and by any
 semantic method essentially always.
 
 **The corpus is stratified over time.** The dataset is ordered chronologically
 and ships as five shards. Reading it sequentially yields a corpus that is almost
-entirely 2008 posts. Sampling 60 pairs from each shard instead spans 2008 to
+entirely 2008 posts. Sampling 600 pairs from each shard instead spans 2008 to
 2016, which keeps the planned time-decay experiments meaningful.
+
+**The corpus size was set by a pilot measurement, not by guesswork.** A first
+build used 300 documents and 30 queries. The dense baseline scored Hit Rate@5 =
+1.00 on it: every correct document was already in the top five, so hybrid search
+and reranking had no room to show any difference, and 30 queries could not
+resolve anything finer than three percentage points. Scaling to 3,000 documents
+and 100 queries brought the baseline to 0.83 and restored the benchmark's
+ability to separate the three architectures. Running that pilot before writing
+the retrievers cost a few minutes and avoided publishing a table of three
+identical perfect scores.
 
 Leakage is prevented structurally rather than by convention: a retriever's
 signature is `search(query: str, top_k: int) -> list[str]`, so it never receives
@@ -85,16 +101,26 @@ and later resolve to unusable versions, so the environment is pinned to 3.12.
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python 1_data.py
+.venv/bin/python 2_index.py
 ```
 
-This writes `data/docs.json` (300 documents) and `data/questions.json` (30
-queries with answer keys), then prints one query and its ground-truth document
-so the cleaning can be checked by eye.
+`1_data.py` writes `data/docs.json` (3,000 documents) and `data/questions.json`
+(100 queries with answer keys), then prints one query and its ground-truth
+document so the cleaning can be checked by eye. It takes about 12 minutes,
+almost all of it scanning and cleaning raw rows.
+
+`2_index.py` embeds the corpus into `chroma_db/` (about a minute on CPU), builds
+the BM25 index, and runs a probe query so a mis-built index is visible
+immediately. Later stages reopen that collection instead of rebuilding it.
+
+The pinned versions in `requirements.txt` are not cosmetic. Resolvers accept
+looser combinations that then fail at import time, so the file records a set
+verified to actually run.
 
 ## Status
 
 - [x] `1_data.py` -- corpus and question set
-- [ ] `2_index.py` -- ChromaDB vector index and BM25 index
+- [x] `2_index.py` -- ChromaDB vector index and BM25 index
 - [ ] `3_retrievers.py` -- the three retrievers
 - [ ] `4_eval.py` -- Hit Rate@5, MRR, latency, `bad_cases.json`
 - [ ] `main.py` -- run everything, print the comparison table
@@ -124,17 +150,24 @@ these pairs rather than reason about them. Absolute scores are therefore
 optimistic. The comparison between retrievers remains valid, since all three use
 the same models and the same corpus.
 
-**The corpus is 300 documents.** Real knowledge bases are orders of magnitude
+**The corpus is 3,000 documents.** Real knowledge bases are orders of magnitude
 larger, and distractor density grows with size, so these Hit Rate figures are
-optimistic in the same direction. Measuring how scores decay as the corpus grows
-would be a more honest claim.
+optimistic in the same direction. The move from 300 to 3,000 documents dropped
+the dense baseline from 1.00 to 0.83, which suggests the curve is still steep;
+measuring how scores decay as the corpus keeps growing would be a more honest
+claim than any single number here.
 
 **The content stops in 2016.** Nothing here covers modern Python, so conclusions
 about retrieval over current library documentation do not follow directly.
 
-**Truncation discards content.** Seven answers were cut at 2,500 characters and
-14 queries at 600. If the matching passage sits past the cut, no retriever can
-find it.
+**Truncation discards content.** Answers are cut at 2,500 characters and queries
+at 600. If the matching passage sits past the cut, no retriever can find it.
+
+**The BM25 tokenizer is deliberately simple.** It lowercases and keeps runs of
+letters, digits and underscores, so `-1` and `1` collapse together and
+`ATSFontGetFileReference` stays one token that a search for `ATSFont` will not
+match. Whether this costs anything measurable should be read off `bad_cases.json`
+rather than assumed.
 
 **Latency figures are CPU figures**, measured on an Intel Mac with no CUDA or
 MPS. They are meaningful relative to each other and not as production numbers.

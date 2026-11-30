@@ -1,3 +1,18 @@
-# Step 1 only needs this one library.
-# HTML cleaning uses the Python standard library, nothing extra to install.
-datasets>=2.19.0
+# Everything here follows from one constraint: this host is an Intel Mac
+# (x86_64), where torch ships no wheels past 2.2.2, and torch 2.2.2 cannot talk
+# to numpy 2.x ("RuntimeError: Numpy is not available"). numpy<2 then rules out
+# pyarrow 17+, and transformers 4.45+ expects torch features 2.2.2 lacks.
+#
+# Resolvers accept looser sets than these; they fail at import time, not at
+# install time. Verified working set: torch 2.2.2, numpy 1.26.4, pyarrow 16.1.0,
+# datasets 4.0.0, transformers 4.44.2, sentence-transformers 3.0.1,
+# chromadb 1.5.9, rank-bm25 0.2.2.
+
+torch==2.2.2
+numpy<2
+pyarrow<17
+transformers<4.45
+sentence-transformers<3.1
+datasets>=4.0,<5
+chromadb
+rank_bm25

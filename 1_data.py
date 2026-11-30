@@ -6,13 +6,13 @@ import re
 from datasets import load_dataset
 
 DATASET_NAME = "koutch/stackoverflow_python"
-N_DOCS = 300
-N_QUESTIONS = 30
+N_DOCS = 3000
+N_QUESTIONS = 100
 N_SHARDS = 5
 MIN_ANSWER_SCORE = 1
 MIN_TEXT_LEN = 120
 MAX_TEXT_LEN = 2500
-SCAN_LIMIT_PER_SHARD = 20000
+SCAN_LIMIT_PER_SHARD = 60000
 QUERY_BODY_CHARS = 600  # 0 = title only
 DATA_DIR = "data"
 
@@ -51,7 +51,7 @@ def parse_row(row):
         "answer": answer[:MAX_TEXT_LEN],
         "answer_score": score,
         "date": str(row.get("answer_date") or ""),
-        "tags": list(row.get("tags") or []),
+        "tags": [t for t in (row.get("tags") or []) if t],
     }
 
 
@@ -96,7 +96,7 @@ def build_docs(pairs):
     """Answers only: the corpus must not contain the queries."""
     return [
         {
-            "doc_id": f"doc_{idx:03d}",
+            "doc_id": f"doc_{idx:04d}",
             "text": p["answer"],
             "score": p["answer_score"],  # unused until stage-2 reranking
             "date": p["date"],
@@ -116,7 +116,7 @@ def build_questions(pairs, docs):
         p = pairs[i]
         query = f"{p['title']}\n{p['question_body'][:QUERY_BODY_CHARS]}".strip()
         questions.append({
-            "qid": f"q_{n:02d}",
+            "qid": f"q_{n:03d}",
             "question": query,
             "target_doc_id": docs[i]["doc_id"],
         })

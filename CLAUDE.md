@@ -52,8 +52,10 @@ preferences.
 - Upvotes accumulate with age, so 2008 answers far outscore 2015 ones. Any
   time-decay reranking will fight this definition of ground truth, and may lower
   Hit Rate while improving real-world usefulness.
-- The corpus is 300 docs. Real knowledge bases are orders of magnitude larger,
-  so these Hit Rate numbers are optimistic.
+- The corpus is 3000 docs and 100 queries. Those sizes were set by a pilot
+  measurement: at 300 docs the dense baseline scored Hit Rate@5 = 1.00, leaving
+  no headroom. Do not shrink them back for speed. Real knowledge bases are still
+  orders of magnitude larger, so these numbers stay optimistic.
 
 Record limitations in README.md rather than papering over them.
 

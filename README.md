@@ -20,19 +20,46 @@ empirical question, so this measures it.
 
 ## Results
 
-Corpus of 3,000 documents, 100 queries, CPU only.
+Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
-| Retriever | Hit Rate@5 | MRR | Mean latency |
-|---|---|---|---|
-| v1 dense vector | 0.83 | 0.712 | TODO |
-| v2 hybrid (dense + BM25, RRF) | TODO | TODO | TODO |
-| v3 hybrid + cross-encoder rerank | TODO | TODO | TODO |
+| Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
+|-----------|-------|-------|-------|-------|--------|
+| v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 17     |
+| v2 hybrid | 0.67  | 0.80  | 0.85  | 0.742 | 15     |
+| v3 rerank | 0.31  | 0.50  | 0.64  | 0.423 | 36     |
 
-Only the dense baseline is measured so far; stages 3 and 4 are unimplemented.
-Its full rank profile: Hit@1 0.63, Hit@3 0.78, Hit@5 0.83, MRR 0.712. Of the
-100 queries, 63 place the correct document first, 20 place it between second
-and fifth, and 13 miss the top ten entirely. Those 13 are where hybrid search
-and reranking have something to prove.
+Measured against the dense baseline's 17 misses, v2 rescues 6 and breaks 4,
+while v3 rescues 5 and breaks 24.
+
+Latency is deliberately omitted: the three runs interfere with one another, and
+v1 currently times slower than v2 although it does strictly less work. The
+column will return once each retriever is timed in isolation.
+
+### Hybrid search helps a little, and costs a lot
+
+Fusing BM25 into the dense results is worth two points of Hit@5 and 0.035 of
+MRR. Measured on its own, the extra arm roughly doubles query time. Whether two
+points justify that is a decision a latency budget makes, not a benchmark --
+but without the benchmark the question cannot even be posed.
+
+### Reranking made retrieval worse, and that is the interesting part
+
+The expected result was that a cross-encoder would improve the ranking. It did
+the opposite: Hit@5 fell from 0.85 to 0.64, and 24 queries that the baseline
+already answered dropped out of the top five entirely.
+
+The pipeline is not at fault. Of the 100 answer keys, 93 are present in the 15
+candidates handed to the reranker, so recall is doing its job and the reranker
+is discarding a good list. Feeding it the question title alone instead of the
+full query does not recover the loss. Every candidate scores negative, which
+reads as a model that finds none of this content familiar:
+`ms-marco-MiniLM-L-6-v2` is trained on web-search prose, and these are
+code-heavy StackOverflow answers.
+
+What this does not yet establish is whether reranking is wrong for this domain
+or whether this reranker is. The two lead to different conclusions and only a
+second, retrieval-trained reranker separates them. That comparison is the next
+experiment, and it is left open here rather than guessed at.
 
 ## Experiment design
 
@@ -102,6 +129,7 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python 1_data.py
 .venv/bin/python 2_index.py
+.venv/bin/python 3_retrievers.py > step3_results.txt
 ```
 
 `1_data.py` writes `data/docs.json` (3,000 documents) and `data/questions.json`
@@ -113,6 +141,9 @@ almost all of it scanning and cleaning raw rows.
 the BM25 index, and runs a probe query so a mis-built index is visible
 immediately. Later stages reopen that collection instead of rebuilding it.
 
+`3_retrievers.py` scores all three retrievers over every query and prints the
+comparison table; `step3_results.txt` in this repository is that output.
+
 The pinned versions in `requirements.txt` are not cosmetic. Resolvers accept
 looser combinations that then fail at import time, so the file records a set
 verified to actually run.
@@ -121,11 +152,13 @@ verified to actually run.
 
 - [x] `1_data.py` -- corpus and question set
 - [x] `2_index.py` -- ChromaDB vector index and BM25 index
-- [ ] `3_retrievers.py` -- the three retrievers
-- [ ] `4_eval.py` -- Hit Rate@5, MRR, latency, `bad_cases.json`
+- [x] `3_retrievers.py` -- the three retrievers and their comparison
+- [ ] `4_eval.py` -- per-query failure dump, `bad_cases.json`
 - [ ] `main.py` -- run everything, print the comparison table
 
-Planned next: replace the data source with GitHub Discussions or live
+Planned next: settle whether a retrieval-trained reranker such as
+`bge-reranker-base` recovers what `ms-marco-MiniLM` loses, time each retriever
+in isolation, then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.
 
@@ -171,3 +204,12 @@ rather than assumed.
 
 **Latency figures are CPU figures**, measured on an Intel Mac with no CUDA or
 MPS. They are meaningful relative to each other and not as production numbers.
+They are currently withheld altogether: running the three retrievers in one
+process makes them interfere, and the dense baseline times slower than the
+hybrid that strictly contains it. A number that is obviously wrong is worth
+less than no number.
+
+**One corpus, one query set, one embedding model.** Every conclusion here is
+conditional on that setup. The reranker finding in particular is a result about
+`ms-marco-MiniLM-L-6-v2` on StackOverflow Python answers, not about reranking
+in general.

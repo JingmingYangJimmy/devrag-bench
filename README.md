@@ -62,12 +62,35 @@ and trained on broader retrieval data, settles that:
 
 | Reranker                | Hit@1 | Hit@3 | Hit@5 | MRR   | Mean ms | Misses |
 |-------------------------|-------|-------|-------|-------|---------|--------|
-| (no reranking -- v2)    | 0.67  | 0.80  | 0.85  | 0.742 | --      | 15     |
-| ms-marco-MiniLM-L-6-v2  | 0.31  | 0.50  | 0.64  | 0.423 | 231     | 36     |
-| bge-reranker-base       | 0.26  | 0.47  | 0.62  | 0.390 | 1249    | 38     |
+| (no reranking -- v2)    | 0.69  | 0.83  | 0.85  | 0.756 | --      | 15     |
+| ms-marco-MiniLM-L-6-v2  | 0.31  | 0.49  | 0.64  | 0.420 | 231     | 36     |
+| bge-reranker-base       | 0.27  | 0.47  | 0.62  | 0.394 | 1249    | 38     |
 
 The larger, broader-trained model is marginally worse and five times slower.
 The explanation was not the model.
+
+The second suspect was the combination rule. v3 ranks by cross-encoder score
+alone, discarding the hybrid ordering, so one bad judgement can drop a document
+the hybrid stage had placed first. Fusing the two rankings with RRF instead,
+which lets the reranker adjust an ordering without overturning it, is the
+standard fix:
+
+| Combination                      | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
+|----------------------------------|-------|-------|-------|-------|--------|
+| no reranking (v2)                | 0.69  | 0.83  | 0.85  | 0.756 | 15     |
+| replace, ms-marco                | 0.31  | 0.49  | 0.64  | 0.420 | 36     |
+| RRF fuse, ms-marco               | 0.49  | 0.72  | 0.82  | 0.617 | 18     |
+| replace, bge-reranker-base       | 0.27  | 0.47  | 0.62  | 0.394 | 38     |
+| RRF fuse, bge-reranker-base      | 0.54  | 0.72  | 0.85  | 0.646 | 15     |
+
+Fusion repairs the damage without producing a gain. The best configuration,
+bge fused, matches the hybrid on Hit@5 and on the number of queries missed, and
+is 15 points worse at Hit@1 and 0.11 worse at MRR, for an extra 1.2 seconds per
+query. Equal-weight fusion between a ranking that scores 0.85 and one that
+scores 0.62 lands in between, which is what it is built to do.
+
+Across four configurations -- two rerankers, each replacing and fusing -- none
+beats not reranking at all.
 
 What was ruled out, in order:
 
@@ -92,12 +115,10 @@ What remains, stated as explanation rather than proof:
   by design, and an answer often names none of the terms the question uses.
   The decision that makes retrieval realistic is the same one that makes
   reranking hard.
-- **The ranking is replaced rather than fused.** v3 discards v2's ordering
-  entirely and ranks by cross-encoder score alone, so a single bad judgement
-  drops a document the hybrid stage had already placed first. Production
-  systems usually fuse the two scores so reranking can adjust an ordering
-  without overturning it. This implementation does not, and that is a design
-  flaw in v3 rather than a property of reranking.
+- **Not the combination rule either**, though it is a real flaw. v3 ranks by
+  cross-encoder score alone and discards the hybrid ordering; fusing the two
+  instead recovers most of the loss, as the table above shows, and still does
+  not beat leaving the reranker out.
 
 The conclusion is about these two models on this corpus: reranking cost 20
 points of Hit@5 and between 3x and 15x the latency, and no configuration tried
@@ -241,8 +262,9 @@ already prints the comparison and `4_eval.py` the failure breakdown, so a
 wrapper would only re-run the 12-minute data build to produce output that
 already exists. The four numbered scripts are the interface.
 
-Planned next: fuse the reranker score with the hybrid ordering instead of
-replacing it, since 29 of v3's 36 misses are demotions; time each retriever in
+Planned next: doc2query, generating for each answer the question it answers
+and indexing that alongside it, since every reranking result here points at the
+missing question context rather than at the reranker; time each retriever in
 isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.

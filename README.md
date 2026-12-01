@@ -20,6 +20,12 @@ empirical question, so this measures it.
 
 ## Results
 
+**What the measurements showed.** Reranking, the stage most often added to
+improve a RAG pipeline, was the only one that made retrieval worse here -- with
+two different rerankers. Hybrid search helped, but by two points. And the first
+version of this benchmark could not have shown either result, because at 300
+documents every method already scored a perfect Hit@5.
+
 Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
@@ -42,24 +48,54 @@ MRR. Measured on its own, the extra arm roughly doubles query time. Whether two
 points justify that is a decision a latency budget makes, not a benchmark --
 but without the benchmark the question cannot even be posed.
 
-### Reranking made retrieval worse, and that is the interesting part
+### Reranking made retrieval worse, with both rerankers tried
 
 The expected result was that a cross-encoder would improve the ranking. It did
-the opposite: Hit@5 fell from 0.85 to 0.64, and 24 queries that the baseline
-already answered dropped out of the top five entirely.
+the opposite: Hit@5 fell from 0.85 to 0.64, and 24 queries the baseline already
+answered dropped out of the top five.
 
-The pipeline is not at fault. Of the 100 answer keys, 93 are present in the 15
-candidates handed to the reranker, so recall is doing its job and the reranker
-is discarding a good list. Feeding it the question title alone instead of the
-full query does not recover the loss. Every candidate scores negative, which
-reads as a model that finds none of this content familiar:
-`ms-marco-MiniLM-L-6-v2` is trained on web-search prose, and these are
-code-heavy StackOverflow answers.
+The obvious explanation was the model. `ms-marco-MiniLM-L-6-v2` is the default
+reranker in most RAG tutorials, and it is trained on Bing search logs: short
+conversational queries against prose passages. Swapping in
+`BAAI/bge-reranker-base`, a reranker from the same lab as the embedding model
+and trained on broader retrieval data, settles that:
 
-What this does not yet establish is whether reranking is wrong for this domain
-or whether this reranker is. The two lead to different conclusions and only a
-second, retrieval-trained reranker separates them. That comparison is the next
-experiment, and it is left open here rather than guessed at.
+| Reranker                | Hit@1 | Hit@3 | Hit@5 | MRR   | Mean ms | Misses |
+|-------------------------|-------|-------|-------|-------|---------|--------|
+| (no reranking -- v2)    | 0.67  | 0.80  | 0.85  | 0.742 | --      | 15     |
+| ms-marco-MiniLM-L-6-v2  | 0.31  | 0.50  | 0.64  | 0.423 | 231     | 36     |
+| bge-reranker-base       | 0.26  | 0.47  | 0.62  | 0.390 | 1249    | 38     |
+
+The larger, broader-trained model is marginally worse and five times slower.
+The explanation was not the model.
+
+What was ruled out, in order:
+
+- **Not recall.** 93 of the 100 answer keys are present in the 15 candidates
+  handed to the reranker. Both models receive a list good enough to score 0.93
+  and return one that scores 0.63.
+- **Not query length.** Feeding the reranker the question title alone instead
+  of the full query scores 0.58, slightly worse.
+- **Not model choice.** Two independently trained rerankers land within two
+  points of each other.
+
+What remains, stated as explanation rather than proof:
+
+- **Truncation.** Cross-encoders read query and document in one 512-token
+  window. The query takes a median of 166 tokens, so 36% of candidate pairs
+  overflow and 19 of the answer-key documents are cut. The embedding model
+  faces the same limit with only the document to fit, and overflows on 7.6% of
+  the corpus -- the same constraint costs the reranker roughly three times as
+  much.
+- **The corpus is adversarial for cross-encoders.** Rerankers are trained on
+  passages that restate the query's subject. This corpus holds answers only,
+  by design, and an answer often names none of the terms the question uses.
+  The decision that makes retrieval realistic is the same one that makes
+  reranking hard.
+
+The conclusion is about these two models on this corpus: reranking cost 20
+points of Hit@5 and between 3x and 15x the latency, and no configuration tried
+recovered it.
 
 ## Experiment design
 
@@ -156,11 +192,15 @@ verified to actually run.
 - [ ] `4_eval.py` -- per-query failure dump, `bad_cases.json`
 - [ ] `main.py` -- run everything, print the comparison table
 
-Planned next: settle whether a retrieval-trained reranker such as
-`bge-reranker-base` recovers what `ms-marco-MiniLM` loses, time each retriever
-in isolation, then replace the data source with GitHub Discussions or live
+Planned next: time each retriever in isolation so the latency column can
+return, then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.
+
+Chunking was considered and dropped: only 7.6% of documents exceed the
+embedding model's 512-token window, and those keep a median 77% of their text,
+so splitting them is worth a point or two at most. Measuring that before
+building it is the reason it is not in the codebase.
 
 ## Known limitations
 

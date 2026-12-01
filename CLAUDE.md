@@ -5,7 +5,9 @@ retrieval architectures surface the correct StackOverflow answer out of a pile
 of distractors, and reports Hit Rate@5, MRR and latency. Stage 1 calls no LLM
 and trains nothing: every model is downloaded pre-trained and frozen.
 
-Pipeline: `1_data.py` -> `2_index.py` -> `3_retrievers.py` -> `4_eval.py` -> `main.py`
+Pipeline: `1_data.py` -> `2_index.py` -> `3_retrievers.py` -> `4_eval.py`
+Run them in that order. There is no main.py; a wrapper would only re-run the
+12-minute data build to reprint output the scripts already produce.
 
 ## Environment
 

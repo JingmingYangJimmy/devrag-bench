@@ -225,7 +225,11 @@ verified to actually run.
 - [x] `2_index.py` -- ChromaDB vector index and BM25 index
 - [x] `3_retrievers.py` -- the three retrievers and their comparison
 - [x] `4_eval.py` -- per-query failure dump, `bad_cases.json`
-- [ ] `main.py` -- run everything, print the comparison table
+
+`main.py` was planned as a single entry point and dropped: `3_retrievers.py`
+already prints the comparison and `4_eval.py` the failure breakdown, so a
+wrapper would only re-run the 12-minute data build to produce output that
+already exists. The four numbered scripts are the interface.
 
 Planned next: split camelCase identifiers in the BM25 tokenizer and re-measure,
 since BM25 is blind on most of what the hybrid misses; fuse the reranker score

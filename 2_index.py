@@ -24,9 +24,30 @@ def load_model():
     return SentenceTransformer(MODEL_NAME)
 
 
+WORD = re.compile(r"[A-Za-z0-9_]+")
+IDENTIFIER_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z]*|[a-z]+|\d+")
+
+
 def tokenize(text):
-    """Shared by the BM25 index and by BM25 queries -- they must match."""
-    return re.findall(r"[a-z0-9_]+", text.lower())
+    """Shared by the BM25 index and by BM25 queries -- they must match.
+
+    Each identifier is emitted whole and split: ATSFontGetFileReference yields
+    that term plus ats, font, get, file, reference. The whole form is rare and
+    therefore carries high IDF when a query names it exactly; the parts let a
+    query that says only "font" match at all. Keeping just one of the two is
+    measurably worse than keeping both.
+    """
+    tokens = []
+    for word in WORD.findall(text):
+        tokens.append(word.lower())
+        parts = [
+            part.lower()
+            for chunk in word.split("_")
+            for part in IDENTIFIER_PART.findall(chunk)
+        ]
+        if len(parts) > 1:
+            tokens.extend(parts)
+    return tokens
 
 
 def build_bm25(docs):

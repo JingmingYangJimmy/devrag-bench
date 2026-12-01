@@ -31,7 +31,7 @@ Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
 |-----------|-------|-------|-------|-------|--------|
 | v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 17     |
-| v2 hybrid | 0.67  | 0.80  | 0.85  | 0.742 | 15     |
+| v2 hybrid | 0.69  | 0.83  | 0.85  | 0.756 | 15     |
 | v3 rerank | 0.31  | 0.50  | 0.64  | 0.423 | 36     |
 
 Measured against the dense baseline's 17 misses, v2 rescues 6 and breaks 4,
@@ -117,11 +117,21 @@ failures can be counted rather than guessed at.
 Three things fall out of this.
 
 **BM25 is the weaker arm of the hybrid.** On 13 of the 15 queries v2 misses,
-BM25 never surfaced the answer at all, against 7 for the dense side. Eight of
-those are cases the dense arm did find and the final ordering lost. A likely
-cause is tokenization: the BM25 tokenizer keeps `ATSFontGetFileReference` as a
-single term, so a query naming `ATSFont` cannot match it. That is a concrete,
-testable next experiment rather than a guess.
+BM25 never surfaced the answer at all, against 7 for the dense side. The
+obvious suspect was tokenization: the tokenizer kept `ATSFontGetFileReference`
+as one term, so a query naming `ATSFont` could not match it.
+
+Splitting identifiers was tested, and the result is worth stating precisely.
+Emitting each identifier whole *and* split -- `atsfontgetfilereference` plus
+`ats`, `font`, `get`, `file`, `reference` -- raised Hit@1 from 0.67 to 0.69,
+Hit@3 from 0.80 to 0.83 and MRR from 0.742 to 0.756. It changed Hit@5 and the
+15 misses not at all, and BM25 is still blind on 13 of them.
+
+So tokenization was worth fixing, and was not the cause of the failures.
+Splitting improves where an already-findable document ranks; it does not make
+an unfindable one findable. Emitting only the parts and dropping the whole
+identifier performs worse than keeping both: the full form is rare, and BM25
+rewards rare terms.
 
 **Seven queries never enter the candidate list, for any retriever.** No
 reordering can recover them; they are the recall floor of this corpus. Nine are
@@ -231,9 +241,8 @@ already prints the comparison and `4_eval.py` the failure breakdown, so a
 wrapper would only re-run the 12-minute data build to produce output that
 already exists. The four numbered scripts are the interface.
 
-Planned next: split camelCase identifiers in the BM25 tokenizer and re-measure,
-since BM25 is blind on most of what the hybrid misses; fuse the reranker score
-with the hybrid ordering instead of replacing it; time each retriever in
+Planned next: fuse the reranker score with the hybrid ordering instead of
+replacing it, since 29 of v3's 36 misses are demotions; time each retriever in
 isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.

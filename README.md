@@ -79,23 +79,57 @@ What was ruled out, in order:
 - **Not model choice.** Two independently trained rerankers land within two
   points of each other.
 
+- **Not truncation either.** Cross-encoders read query and document in one
+  512-token window, and 36% of candidate pairs overflow it, which looked like
+  a plausible culprit. Exporting the failures settles it: of the 36 queries
+  the reranker misses, only 4 involve an answer document that overflows. Most
+  of the truncated pairs belong to queries it answers correctly.
+
 What remains, stated as explanation rather than proof:
 
-- **Truncation.** Cross-encoders read query and document in one 512-token
-  window. The query takes a median of 166 tokens, so 36% of candidate pairs
-  overflow and 19 of the answer-key documents are cut. The embedding model
-  faces the same limit with only the document to fit, and overflows on 7.6% of
-  the corpus -- the same constraint costs the reranker roughly three times as
-  much.
 - **The corpus is adversarial for cross-encoders.** Rerankers are trained on
   passages that restate the query's subject. This corpus holds answers only,
   by design, and an answer often names none of the terms the question uses.
   The decision that makes retrieval realistic is the same one that makes
   reranking hard.
+- **The ranking is replaced rather than fused.** v3 discards v2's ordering
+  entirely and ranks by cross-encoder score alone, so a single bad judgement
+  drops a document the hybrid stage had already placed first. Production
+  systems usually fuse the two scores so reranking can adjust an ordering
+  without overturning it. This implementation does not, and that is a design
+  flaw in v3 rather than a property of reranking.
 
 The conclusion is about these two models on this corpus: reranking cost 20
 points of Hit@5 and between 3x and 15x the latency, and no configuration tried
 recovered it.
+
+### Where the failures actually are
+
+`4_eval.py` exports every miss with the rank each arm gave the answer, so the
+failures can be counted rather than guessed at.
+
+| Retriever | Missed | Never in candidates | Dropped from top 5 | BM25 blind | Dense blind |
+|-----------|--------|---------------------|--------------------|------------|-------------|
+| v1 dense  | 17     | 7                   | 10                 | 9          | 11          |
+| v2 hybrid | 15     | 7                   | 8                  | 13         | 7           |
+| v3 rerank | 36     | 7                   | 29                 | 13         | 8           |
+
+Three things fall out of this.
+
+**BM25 is the weaker arm of the hybrid.** On 13 of the 15 queries v2 misses,
+BM25 never surfaced the answer at all, against 7 for the dense side. Eight of
+those are cases the dense arm did find and the final ordering lost. A likely
+cause is tokenization: the BM25 tokenizer keeps `ATSFontGetFileReference` as a
+single term, so a query naming `ATSFont` cannot match it. That is a concrete,
+testable next experiment rather than a guess.
+
+**Seven queries never enter the candidate list, for any retriever.** No
+reordering can recover them; they are the recall floor of this corpus. Nine are
+missed by all three retrievers outright.
+
+**v3's losses are demotions, not recall failures.** Twenty-nine of its 36
+misses were present in the candidates it was given and were ranked out of the
+top five.
 
 ## Experiment design
 
@@ -166,6 +200,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python 1_data.py
 .venv/bin/python 2_index.py
 .venv/bin/python 3_retrievers.py > step3_results.txt
+.venv/bin/python 4_eval.py
 ```
 
 `1_data.py` writes `data/docs.json` (3,000 documents) and `data/questions.json`
@@ -189,11 +224,13 @@ verified to actually run.
 - [x] `1_data.py` -- corpus and question set
 - [x] `2_index.py` -- ChromaDB vector index and BM25 index
 - [x] `3_retrievers.py` -- the three retrievers and their comparison
-- [ ] `4_eval.py` -- per-query failure dump, `bad_cases.json`
+- [x] `4_eval.py` -- per-query failure dump, `bad_cases.json`
 - [ ] `main.py` -- run everything, print the comparison table
 
-Planned next: time each retriever in isolation so the latency column can
-return, then replace the data source with GitHub Discussions or live
+Planned next: split camelCase identifiers in the BM25 tokenizer and re-measure,
+since BM25 is blind on most of what the hybrid misses; fuse the reranker score
+with the hybrid ordering instead of replacing it; time each retriever in
+isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.
 

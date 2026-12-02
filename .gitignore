@@ -29,3 +29,6 @@ results/
 .DS_Store
 .idea/
 .vscode/
+
+# Secrets
+.env

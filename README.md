@@ -20,11 +20,14 @@ empirical question, so this measures it.
 
 ## Results
 
-**What the measurements showed.** Reranking, the stage most often added to
-improve a RAG pipeline, was the only one that made retrieval worse here -- with
-two different rerankers. Hybrid search helped, but by two points. And the first
-version of this benchmark could not have shown either result, because at 300
-documents every method already scored a perfect Hit@5.
+**What the measurements showed.** Of five changes measured, one improved
+retrieval. Reranking, the stage most often added to improve a RAG pipeline,
+made it worse -- with two different rerankers and two ways of combining them.
+HyDE cost four points. Splitting identifiers in the tokenizer improved ranking
+but found nothing new. Hybrid search helped by two points. Only a larger
+embedding model moved Hit@5, from 0.85 to 0.89. And the first version of this
+benchmark could not have shown any of it, because at 300 documents every method
+already scored a perfect Hit@5.
 
 Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
@@ -190,6 +193,53 @@ it, and swapping the encoder would require re-running all of them to keep the
 comparisons honest; the result is recorded here as an experiment rather than
 folded in silently.
 
+### HyDE: searching with an invented answer
+
+Every reranking result pointed at the same gap -- the corpus holds answers, the
+queries are questions, and the two share little vocabulary. HyDE attacks that
+from the query side: ask a language model to write the answer the question
+deserves, then search with that text instead. The invented answer does not have
+to be correct; it only has to be written in the language of answers.
+
+`5_hyde.py` generates one hypothetical answer per query with `gpt-4o-mini` and
+measures three query texts against the same index.
+
+| Query text          | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
+|---------------------|-----------|-------|-------|-------|-------|--------|
+| question (baseline) | v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 17     |
+| question (baseline) | v2 hybrid | 0.69  | 0.83  | 0.85  | 0.756 | 15     |
+| hypothetical answer | v1 dense  | 0.66  | 0.80  | 0.81  | 0.724 | 19     |
+| hypothetical answer | v2 hybrid | 0.64  | 0.79  | 0.81  | 0.711 | 19     |
+| question + answer   | v1 dense  | 0.68  | 0.83  | 0.84  | 0.751 | 16     |
+| question + answer   | v2 hybrid | 0.70  | 0.83  | 0.86  | 0.765 | 14     |
+
+HyDE as usually described -- replace the query with the generated answer --
+costs four points of Hit@5 and four more misses. Concatenating instead of
+replacing gains one point over the baseline, which at 100 queries is one
+question and therefore noise, not evidence.
+
+The reason is visible in a single generation. For the font question, the model
+invents `CoreFoundation.CFFontCreateWithName`, a call that does not exist; the
+real answer uses `ATSFontGetFileReference` in a different framework. What the
+invented text does share with the real answer is `ctypes`, `framework` and
+`API`, none of which the question contains -- the mechanism works. It just
+does not pay here, for reasons the setup makes plain:
+
+- **The queries are already long.** They are the full StackOverflow post, title
+  plus 600 characters of body, a median of 166 tokens. HyDE's gains are
+  reported on short queries with little to go on; there is no vocabulary gap
+  left to fill.
+- **The generator does not know this corpus.** These are 2008-2016 answers
+  about niche platform APIs. A plausible invention points somewhere plausible
+  and wrong.
+- **The encoder already bridges most of the gap.** It was trained on
+  question-passage pairs, which is why dense retrieval alone reaches 0.83
+  without any help.
+
+And the table says so directly: adding the generated text to the question
+changes almost nothing, which means the generated text carried almost no signal
+the question did not already have.
+
 ## Experiment design
 
 3,000 StackOverflow Python answers form the corpus. 100 of the questions those
@@ -266,6 +316,13 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python 4_eval.py
 ```
 
+Scripts 1 to 4 need no account of any kind. `5_hyde.py` is the exception: it
+calls `gpt-4o-mini` once per query and reads `OPENAI_API_KEY` from the
+environment or from a `.env` file, which `.gitignore` excludes. Its generations
+are cached in `data/hyde_answers.json`, so a second run costs nothing. It is
+kept separate for exactly this reason -- the benchmark proper stays free to
+reproduce.
+
 `1_data.py` writes `data/docs.json` (3,000 documents) and `data/questions.json`
 (100 queries with answer keys), then prints one query and its ground-truth
 document so the cleaning can be checked by eye. It takes about 12 minutes,
@@ -288,6 +345,7 @@ verified to actually run.
 - [x] `2_index.py` -- ChromaDB vector index and BM25 index
 - [x] `3_retrievers.py` -- the three retrievers and their comparison
 - [x] `4_eval.py` -- per-query failure dump, `bad_cases.json`
+- [x] `5_hyde.py` -- hypothetical-answer retrieval (needs an OpenAI key)
 
 `main.py` was planned as a single entry point and dropped: `3_retrievers.py`
 already prints the comparison and `4_eval.py` the failure breakdown, so a
@@ -295,10 +353,11 @@ wrapper would only re-run the 12-minute data build to produce output that
 already exists. The four numbered scripts are the interface.
 
 Planned next: re-measure every table with bge-base-en-v1.5 as the encoder, so
-the 0.89 figure can become the headline rather than a footnote; then doc2query,
-generating for each answer the question it answers and indexing that alongside
-it, since every reranking result here points at missing question context rather
-than at the reranker; time each retriever in
+the 0.89 figure can become the headline rather than a footnote; then doc2query, which attacks the
+same gap from the corpus side rather than the query side -- generating for each
+answer the question it answers and indexing that alongside it. HyDE's failure
+is weak evidence against it, since doc2query changes what is indexed rather
+than what is searched with; time each retriever in
 isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.

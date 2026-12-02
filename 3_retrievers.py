@@ -56,6 +56,7 @@ def state():
         docs = idx.load_docs()
         bm25, doc_ids = idx.build_bm25(docs)
         _state = SimpleNamespace(
+            device=idx.DEVICE,
             model=idx.load_model(),
             collection=idx.load_vector_index(),
             bm25=bm25,
@@ -70,7 +71,7 @@ def get_cross_encoder():
     """Loaded separately: only v3 needs it, and it is another model download."""
     global _cross_encoder
     if _cross_encoder is None:
-        _cross_encoder = CrossEncoder(CROSS_ENCODER_NAME)
+        _cross_encoder = CrossEncoder(CROSS_ENCODER_NAME, device=state().device)
     return _cross_encoder
 
 
@@ -170,7 +171,8 @@ def main():
     with open(os.path.join(HERE, "data", "questions.json"), encoding="utf-8") as f:
         questions = json.load(f)
     n_docs = len(state().text_by_id)
-    print(f"corpus {n_docs} docs | {len(questions)} queries | top_k {TOP_K} | CPU\n")
+    print(f"corpus {n_docs} docs | {len(questions)} queries | top_k {TOP_K} | "
+          f"device {state().device}\n")
 
     all_ranks, rows = {}, []
     for name, fn in RETRIEVERS.items():

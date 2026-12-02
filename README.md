@@ -28,18 +28,21 @@ documents every method already scored a perfect Hit@5.
 
 Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
-| Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
-|-----------|-------|-------|-------|-------|--------|
-| v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 17     |
-| v2 hybrid | 0.69  | 0.83  | 0.85  | 0.756 | 15     |
-| v3 rerank | 0.31  | 0.50  | 0.64  | 0.423 | 36     |
+| Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Mean ms | Misses |
+|-----------|-------|-------|-------|-------|---------|--------|
+| v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 38      | 17     |
+| v2 hybrid | 0.69  | 0.83  | 0.85  | 0.756 | 103     | 15     |
+| v3 rerank | 0.31  | 0.49  | 0.64  | 0.420 | 2002    | 36     |
 
 Measured against the dense baseline's 17 misses, v2 rescues 6 and breaks 4,
 while v3 rescues 5 and breaks 24.
 
-Latency is deliberately omitted: the three runs interfere with one another, and
-v1 currently times slower than v2 although it does strictly less work. The
-column will return once each retriever is timed in isolation.
+The latency column was withheld in an earlier version of this file, because v1
+timed slower than the v2 that strictly contains it. The cause was the device:
+sentence-transformers was selecting MPS, and its scheduling made the figures
+incoherent. With the device pinned they order as the work does -- 38 ms for one
+embedding and a vector search, 103 ms once BM25 and fusion are added, 2002 ms
+once fifteen cross-encoder passes are.
 
 ### Hybrid search helps a little, and costs a lot
 
@@ -162,6 +165,31 @@ missed by all three retrievers outright.
 misses were present in the candidates it was given and were ranked out of the
 top five.
 
+### A larger embedding model is the only change that moved Hit@5
+
+Everything above adjusts how results are combined or reordered. Swapping the
+embedding model changes what can be found at all. Measured on the same corpus
+and queries, with the BM25 arm and the fusion unchanged:
+
+| Embedding model       | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses | dim |
+|-----------------------|-----------|-------|-------|-------|-------|--------|-----|
+| bge-small-en-v1.5     | v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 17     | 384 |
+| bge-small-en-v1.5     | v2 hybrid | 0.69  | 0.83  | 0.85  | 0.756 | 15     | 384 |
+| bge-base-en-v1.5      | v1 dense  | 0.70  | 0.83  | 0.85  | 0.763 | 15     | 768 |
+| bge-base-en-v1.5      | v2 hybrid | 0.73  | 0.85  | 0.89  | 0.794 | 11     | 768 |
+
+Four of the fifteen queries the hybrid missed were not missing context or badly
+ranked: a larger encoder simply finds them. Two details are worth stating.
+Dense retrieval with bge-base alone scores what the hybrid scores with
+bge-small, so a better encoder is worth about as much here as adding a whole
+BM25 arm. And eleven queries survive the upgrade, which is the population any
+further work has to address.
+
+The default stays bge-small. Every other table in this file was measured with
+it, and swapping the encoder would require re-running all of them to keep the
+comparisons honest; the result is recorded here as an experiment rather than
+folded in silently.
+
 ## Experiment design
 
 3,000 StackOverflow Python answers form the corpus. 100 of the questions those
@@ -224,6 +252,10 @@ and redistributing scraped Q&A content would raise licensing questions.
 
 The host is an Intel Mac, where torch ships no wheels past 2.2.2 and Python 3.13
 and later resolve to unusable versions, so the environment is pinned to 3.12.
+The compute device is pinned too, to cpu, overridable with `DEVRAG_DEVICE`:
+sentence-transformers otherwise selects MPS on this machine, which runs out of
+memory on models larger than bge-small and makes measurements taken on
+different devices incomparable.
 
 ```bash
 uv venv --python 3.12 .venv
@@ -262,9 +294,11 @@ already prints the comparison and `4_eval.py` the failure breakdown, so a
 wrapper would only re-run the 12-minute data build to produce output that
 already exists. The four numbered scripts are the interface.
 
-Planned next: doc2query, generating for each answer the question it answers
-and indexing that alongside it, since every reranking result here points at the
-missing question context rather than at the reranker; time each retriever in
+Planned next: re-measure every table with bge-base-en-v1.5 as the encoder, so
+the 0.89 figure can become the headline rather than a footnote; then doc2query,
+generating for each answer the question it answers and indexing that alongside
+it, since every reranking result here points at missing question context rather
+than at the reranker; time each retriever in
 isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.
@@ -314,12 +348,14 @@ letters, digits and underscores, so `-1` and `1` collapse together and
 match. Whether this costs anything measurable should be read off `bad_cases.json`
 rather than assumed.
 
-**Latency figures are CPU figures**, measured on an Intel Mac with no CUDA or
-MPS. They are meaningful relative to each other and not as production numbers.
-They are currently withheld altogether: running the three retrievers in one
-process makes them interfere, and the dense baseline times slower than the
-hybrid that strictly contains it. A number that is obviously wrong is worth
-less than no number.
+**Latency figures are CPU figures**, measured on an Intel Mac with the device
+pinned to cpu. An earlier version of this file claimed the machine had no MPS;
+it does, and sentence-transformers was quietly using it, which is also what
+made the first latency measurements incoherent. The pin costs speed -- building
+the index takes 400 seconds on cpu against 60 on MPS -- and buys figures that
+are comparable across runs and across models, which is what a benchmark needs.
+These numbers are meaningful relative to each other, not as production
+numbers.
 
 **One corpus, one query set, one embedding model.** Every conclusion here is
 conditional on that setup. The reranker finding in particular is a result about

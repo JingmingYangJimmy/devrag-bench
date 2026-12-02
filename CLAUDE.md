@@ -18,8 +18,11 @@ Run them in that order. There is no main.py; a wrapper would only re-run the
   resolves to unusable versions.
 - Install with `uv pip install --python .venv/bin/python <pkg>`.
 - Add `--dry-run` first to check a version set resolves before downloading it.
-- CPU only: no CUDA, no MPS. Latency figures are CPU figures and must be
-  reported as such.
+- No CUDA. This machine does expose MPS, and sentence-transformers selects it
+  by default, so the scripts pin the device instead: `DEVICE` in `2_index.py`,
+  overridable with `DEVRAG_DEVICE`. It defaults to cpu because MPS here runs out
+  of memory on anything larger than bge-small, and because numbers measured on
+  different devices cannot be compared. Never leave the device to the library.
 
 ## Benchmark integrity rules
 

@@ -9,6 +9,10 @@ from rank_bm25 import BM25Okapi
 from sentence_transformers import SentenceTransformer
 
 MODEL_NAME = "BAAI/bge-small-en-v1.5"
+# Pinned rather than left to sentence-transformers, which picks MPS when this
+# machine offers it. Measurements taken on different devices are not comparable,
+# and MPS here runs out of memory on models larger than bge-small.
+DEVICE = os.environ.get("DEVRAG_DEVICE", "cpu")
 DATA_DIR = "data"
 CHROMA_DIR = "chroma_db"
 COLLECTION = "devrag_docs"
@@ -21,7 +25,7 @@ def load_docs():
 
 
 def load_model():
-    return SentenceTransformer(MODEL_NAME)
+    return SentenceTransformer(MODEL_NAME, device=DEVICE)
 
 
 WORD = re.compile(r"[A-Za-z0-9_]+")
@@ -96,7 +100,7 @@ def main():
 
     t0 = time.perf_counter()
     model = load_model()
-    print(f"model {MODEL_NAME} loaded in {time.perf_counter() - t0:.1f}s")
+    print(f"model {MODEL_NAME} on {DEVICE}, loaded in {time.perf_counter() - t0:.1f}s")
 
     t0 = time.perf_counter()
     collection = build_vector_index(docs, model)

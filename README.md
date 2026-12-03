@@ -1,37 +1,38 @@
 # DevRAG-Bench
 
-A benchmark that measures how well different retrieval architectures find the
-right answer to a programming question, out of a corpus of plausible-looking
-wrong ones.
+Six common ways to improve RAG retrieval, measured on 3,000 StackOverflow
+Python answers. Four of them made retrieval worse or changed nothing.
 
-It is not a chatbot. Stage 1 generates no text and trains nothing: every model
-is downloaded pre-trained and frozen. The deliverable is a table.
+## What it found
 
-## The problem
+**Reranking, the stage most RAG guides add next, cost 21 points of Hit@5.**
+Not a misconfiguration: two independently trained cross-encoders, each tried
+both ways of combining with the retriever it was meant to improve. None of the
+four beat leaving it out. [Details](#reranking-made-retrieval-worse-with-both-rerankers-tried)
 
-When a developer hits an error, the official docs are often too terse and the
-community answers are a mix of solutions, outdated workarounds and noise. A RAG
-system over that content lives or dies on retrieval: if the right answer is not
-in the handful of documents handed to the model, no amount of prompting
-recovers it. Retrieval quality is the ceiling of the whole system.
+**HyDE cost 4 points.** Replacing the query with an LLM-written hypothetical
+answer loses more real signal than the invented text adds, because these
+queries are already whole forum posts rather than search phrases.
+[Details](#hyde-searching-with-an-invented-answer)
 
-Which retrieval architecture actually performs best on real developer Q&A is an
-empirical question, so this measures it.
+**Two things worked, and stopped at the same number.** A larger encoder and
+doc2query each lifted Hit@5 from 0.85 to 0.89 by unrelated routes. doc2query's
+gain is entirely in the BM25 arm -- dense retrieval alone does not improve at
+all. [Details](#doc2query-giving-every-answer-the-questions-it-answers)
+
+**The ceiling is the ground truth, not the retriever.** Of the eleven queries
+that still fail, seven are not retrieval failures: five have other documents
+that answer them as well as the key does, and two have keys that are links
+rather than answers. Every Hit Rate here is a lower bound.
+[Details](#reading-the-eleven-failures-that-survive)
+
+**The first version of this benchmark could not have shown any of it.** At 300
+documents the dense baseline already scored a perfect Hit@5, leaving no room
+for any method to differ. Finding that out cost a few minutes and saved
+publishing a table of identical perfect scores.
+[Details](#experiment-design)
 
 ## Results
-
-**What the measurements showed.** Of six changes measured, two improved
-retrieval. Reranking, the stage most often added to improve a RAG pipeline,
-made it worse -- with two different rerankers and two ways of combining them.
-HyDE cost four points. Splitting identifiers in the tokenizer improved ranking
-but found nothing new. What worked was a larger embedding model, and doc2query:
-generating for each answer the questions it answers and indexing those
-alongside it. Both reached Hit@5 0.89 from 0.85, by unrelated routes -- and reading the
-eleven queries that still fail explains why they stopped in the same place:
-seven of them are not retrieval failures at all, but places where the ground
-truth cannot tell one correct answer from another. The first version of this
-benchmark could not have shown any of this, because at 300 documents every
-method already scored a perfect Hit@5.
 
 Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
@@ -341,6 +342,17 @@ able to tell a right answer from another right answer. Raising it means
 changing how correctness is defined -- accepting any document that answers the
 query, which needs judgements this dataset does not carry -- not changing the
 retriever.
+
+## Why this exists
+
+When a developer hits an error, the official docs are often too terse and the
+community answers are a mix of solutions, outdated workarounds and noise. A RAG
+system over that content lives or dies on retrieval: if the right answer is not
+among the handful of documents handed to the model, no amount of prompting
+recovers it. Retrieval quality is the ceiling of the whole system, which makes
+"which architecture actually retrieves best here" worth measuring rather than
+assuming. Nothing in this repository generates text or trains anything: every
+model is downloaded pre-trained and frozen, and the deliverable is a table.
 
 ## Experiment design
 

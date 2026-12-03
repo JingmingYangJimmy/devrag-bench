@@ -20,14 +20,15 @@ empirical question, so this measures it.
 
 ## Results
 
-**What the measurements showed.** Of five changes measured, one improved
+**What the measurements showed.** Of six changes measured, two improved
 retrieval. Reranking, the stage most often added to improve a RAG pipeline,
 made it worse -- with two different rerankers and two ways of combining them.
 HyDE cost four points. Splitting identifiers in the tokenizer improved ranking
-but found nothing new. Hybrid search helped by two points. Only a larger
-embedding model moved Hit@5, from 0.85 to 0.89. And the first version of this
-benchmark could not have shown any of it, because at 300 documents every method
-already scored a perfect Hit@5.
+but found nothing new. What worked was a larger embedding model, and doc2query:
+generating for each answer the questions it answers and indexing those
+alongside it. Both reached Hit@5 0.89 from 0.85, by unrelated routes. And the
+first version of this benchmark could not have shown any of it, because at 300
+documents every method already scored a perfect Hit@5.
 
 Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
@@ -240,6 +241,57 @@ And the table says so directly: adding the generated text to the question
 changes almost nothing, which means the generated text carried almost no signal
 the question did not already have.
 
+### doc2query: giving every answer the questions it answers
+
+HyDE failed from the query side, so the same gap was attacked from the corpus
+side. `6_doc2query.py` asks `gpt-4o-mini` to read each of the 3,000 answers and
+write three questions it would answer, then prepends them to the document. The
+generation is easier in this direction: the answer is in front of the model,
+and it only has to say what the answer answers, rather than invent a solution
+it does not know.
+
+| Corpus                        | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR   | Misses |
+|-------------------------------|-----------|-------|-------|-------|-------|--------|
+| answers only (baseline)       | v1 dense  | 0.63  | 0.78  | 0.83  | 0.707 | 17     |
+| answers only (baseline)       | v2 hybrid | 0.69  | 0.83  | 0.85  | 0.756 | 15     |
+| answers + generated questions | v1 dense  | 0.68  | 0.78  | 0.82  | 0.736 | 18     |
+| answers + generated questions | v2 hybrid | 0.72  | 0.87  | 0.89  | 0.794 | 11     |
+
+Hit@5 rises from 0.85 to 0.89 and four more queries are answered. Where the
+gain comes from is the interesting part: dense retrieval alone does not improve
+at all, slipping from 0.83 to 0.82. The entire effect lives in the hybrid.
+
+That matches what the failure export said earlier -- BM25 was blind on 13 of
+the 15 queries the hybrid missed, while the dense arm had found 7 of them. The
+encoder was already bridging the question-answer gap as well as it could; BM25
+had no question-shaped text to match against. Generated questions give it some,
+and the arm that was carrying least starts carrying its share. The lesson
+generalises past this corpus: an augmentation can be worth four points to a
+pipeline and nothing to one of its components, so "does it help" is the wrong
+granularity to measure at.
+
+**How much of this is the benchmark rather than the method.** The test queries
+are the real questions these answers belong to. A generated question that lands
+near the real one makes this particular task easier without necessarily helping
+a genuinely unseen query. Measuring the word overlap between each generated
+question and the real one, against a random document as control:
+
+| Generated questions for | Median overlap with the real question |
+|-------------------------|---------------------------------------|
+| the answer's own document | 0.136 |
+| a random document         | 0.078 |
+
+Overlap runs about 1.7x the control, on an absolute scale where any two
+questions about the same topic share some words. That is not evidence the gain
+is an artifact, and it is not evidence that it is not. What can be said is that
+this number should be reported next to the 0.89, and that confirming the gain
+would need queries the corpus has never seen -- which this dataset cannot
+supply, since its questions are exactly what the answers were written for.
+
+A second observation: a larger encoder reached 0.89 too, by an unrelated route.
+Two different interventions stopping at the same figure suggests the remaining
+eleven failures are not about vocabulary at all.
+
 ## Experiment design
 
 3,000 StackOverflow Python answers form the corpus. 100 of the questions those
@@ -316,12 +368,13 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python 4_eval.py
 ```
 
-Scripts 1 to 4 need no account of any kind. `5_hyde.py` is the exception: it
-calls `gpt-4o-mini` once per query and reads `OPENAI_API_KEY` from the
-environment or from a `.env` file, which `.gitignore` excludes. Its generations
-are cached in `data/hyde_answers.json`, so a second run costs nothing. It is
-kept separate for exactly this reason -- the benchmark proper stays free to
-reproduce.
+Scripts 1 to 4 need no account of any kind. Scripts 5 and 6 are the exception:
+they call `gpt-4o-mini` and read `OPENAI_API_KEY` from the environment or from
+a `.env` file, which `.gitignore` excludes. `5_hyde.py` makes one call per query
+and `6_doc2query.py` one per document, about 3,100 in total, under a dollar at
+current prices. Both cache their generations under `data/`, so a second run is
+free, and both are numbered after the benchmark proper so that scripts 1 to 4
+stay reproducible by anyone.
 
 `1_data.py` writes `data/docs.json` (3,000 documents) and `data/questions.json`
 (100 queries with answer keys), then prints one query and its ground-truth
@@ -346,6 +399,7 @@ verified to actually run.
 - [x] `3_retrievers.py` -- the three retrievers and their comparison
 - [x] `4_eval.py` -- per-query failure dump, `bad_cases.json`
 - [x] `5_hyde.py` -- hypothetical-answer retrieval (needs an OpenAI key)
+- [x] `6_doc2query.py` -- corpus augmented with generated questions (same)
 
 `main.py` was planned as a single entry point and dropped: `3_retrievers.py`
 already prints the comparison and `4_eval.py` the failure breakdown, so a
@@ -353,11 +407,10 @@ wrapper would only re-run the 12-minute data build to produce output that
 already exists. The four numbered scripts are the interface.
 
 Planned next: re-measure every table with bge-base-en-v1.5 as the encoder, so
-the 0.89 figure can become the headline rather than a footnote; then doc2query, which attacks the
-same gap from the corpus side rather than the query side -- generating for each
-answer the question it answers and indexing that alongside it. HyDE's failure
-is weak evidence against it, since doc2query changes what is indexed rather
-than what is searched with; time each retriever in
+the 0.89 figure can become the headline rather than a footnote; then combining the two changes that
+worked, since a larger encoder and doc2query both stop at 0.89 and it is not
+known whether they find the same four queries or different ones; then reading
+the eleven failures that survive both; time each retriever in
 isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.

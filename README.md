@@ -26,9 +26,12 @@ made it worse -- with two different rerankers and two ways of combining them.
 HyDE cost four points. Splitting identifiers in the tokenizer improved ranking
 but found nothing new. What worked was a larger embedding model, and doc2query:
 generating for each answer the questions it answers and indexing those
-alongside it. Both reached Hit@5 0.89 from 0.85, by unrelated routes. And the
-first version of this benchmark could not have shown any of it, because at 300
-documents every method already scored a perfect Hit@5.
+alongside it. Both reached Hit@5 0.89 from 0.85, by unrelated routes -- and reading the
+eleven queries that still fail explains why they stopped in the same place:
+seven of them are not retrieval failures at all, but places where the ground
+truth cannot tell one correct answer from another. The first version of this
+benchmark could not have shown any of this, because at 300 documents every
+method already scored a perfect Hit@5.
 
 Corpus of 3,000 documents, 100 queries, top 5 retrieved, CPU only.
 
@@ -292,6 +295,53 @@ A second observation: a larger encoder reached 0.89 too, by an unrelated route.
 Two different interventions stopping at the same figure suggests the remaining
 eleven failures are not about vocabulary at all.
 
+### Reading the eleven failures that survive
+
+Two unrelated interventions -- a larger encoder, and doc2query -- both stop at
+Hit@5 0.89. That coincidence is a reason to look at what is left rather than
+reach for a third method. All eleven queries the augmented hybrid still misses
+were read, with the answer key and the documents returned instead.
+
+Most of them are not retrieval failures.
+
+**Five have other documents that answer them just as well.** The clearest is
+q_010, "Calling an external command in Python". Its answer key recommends
+`subprocess.call`. The three documents retrieved ahead of it also recommend
+`subprocess`, with working examples. The retriever did its job; the grader
+counts a miss because the ids differ. A question that generic has many correct
+answers in a 3,000-document corpus, and the benchmark recognises exactly one.
+
+**Two have answer keys that contain no answer.** The key for q_096, "Numpy
+array of dicts", reads in full: *"How to make a two dimensional i & j is
+explained really well on the site already at this: [link]. Hope this helps,
+cheers!"* It is a pointer to another question. q_090's key opens "The actual
+answer - here" and then discusses `httplib2` certificate paths, while the
+question is about packaging gspread into an exe. No retriever can find
+information that the document does not contain.
+
+**Three answer the question in vocabulary the question does not use.** q_062
+asks why building the `bsdiff` module fails; the key says `apt-get install
+python3-dev` and never mentions bsdiff. q_019 asks for a wxPython alternative
+with stylesheet support and the key answers "PyQt with Qt style sheets", while
+the corpus holds many documents that really are about wxPython and legitimately
+rank above it.
+
+**One query carries almost no signal.** q_046 is the bare error string "module
+object has no attribute 'create_frame'".
+
+So roughly seven of eleven are not fixable by retrieval. They are consequences
+of two choices the benchmark had to make: that the highest-voted answer is the
+only correct document, and that one document is correct per query. Neither
+survives contact with a corpus where the same question is asked many times and
+the top-voted answer is sometimes a link.
+
+This is what the 0.89 ceiling is made of. It is not the point at which these
+methods stop working; it is the point at which the ground truth stops being
+able to tell a right answer from another right answer. Raising it means
+changing how correctness is defined -- accepting any document that answers the
+query, which needs judgements this dataset does not carry -- not changing the
+retriever.
+
 ## Experiment design
 
 3,000 StackOverflow Python answers form the corpus. 100 of the questions those
@@ -407,10 +457,10 @@ wrapper would only re-run the 12-minute data build to produce output that
 already exists. The four numbered scripts are the interface.
 
 Planned next: re-measure every table with bge-base-en-v1.5 as the encoder, so
-the 0.89 figure can become the headline rather than a footnote; then combining the two changes that
-worked, since a larger encoder and doc2query both stop at 0.89 and it is not
-known whether they find the same four queries or different ones; then reading
-the eleven failures that survive both; time each retriever in
+the 0.89 figure can become the headline rather than a footnote; then a relevance judgement that admits
+more than one correct document per query, since that is what the surviving
+failures say is binding; then combining the two changes that worked, since it
+is not known whether they rescue the same four queries or different ones; time each retriever in
 isolation so the latency column can return; then replace the data source with GitHub Discussions or live
 StackOverflow, add score-based and time-decay reranking, and add doc2query and
 HyDE as further retrievers.
@@ -422,11 +472,15 @@ building it is the reason it is not in the codebase.
 
 ## Known limitations
 
-**Ground truth is the highest-voted answer, not the accepted one.** This dataset
-carries no `is_accepted` field. The two often disagree: the top-voted answer
-tends to be the general explanation, while the accepted one is whatever solved
-the asker's specific problem. This introduces a bias no change of retriever can
-remove.
+**Ground truth is the highest-voted answer, not the accepted one, and exactly
+one document per query is correct.** This dataset carries no `is_accepted`
+field, and the benchmark has no way to accept a second document that answers
+the query equally well. Reading the surviving failures turned this from a
+caveat into the binding constraint: of eleven, five are queries where the
+documents retrieved ahead of the key answer the question too, and two have keys
+that are links rather than answers. Any Hit Rate reported here is therefore a
+lower bound on how often a useful document was returned, and the gap widens as
+the corpus grows and repeats itself.
 
 **Votes accumulate with age.** Answers from 2008 in this corpus score 12 to 29;
 answers from 2015 score 1 to 2. Both the relevance signal and the popularity

@@ -1,7 +1,13 @@
 # DevRAG-Bench
 
-Six common ways to improve RAG retrieval, measured on 3,000 StackOverflow
-Python answers. Four of them made retrieval worse or changed nothing.
+Six changes to a hybrid retrieval baseline, measured on 3,000 StackOverflow
+Python answers. Four made it worse or changed nothing.
+
+The six: reranking by cross-encoder score, reranking fused with the baseline
+ranking instead of replacing it, splitting identifiers in the BM25 tokenizer,
+HyDE, a larger embedding model, and doc2query. The baseline itself -- dense
+retrieval plus BM25 -- is the `v2 hybrid` row below, two points of Hit@5 above
+dense alone.
 
 ## What it found
 
@@ -54,8 +60,8 @@ once fifteen cross-encoder passes are.
 
 ### Hybrid search helps a little, and costs a lot
 
-Fusing BM25 into the dense results is worth two points of Hit@5 and 0.035 of
-MRR. Measured on its own, the extra arm roughly doubles query time. Whether two
+Fusing BM25 into the dense results is worth two points of Hit@5 and 0.049 of
+MRR. The extra arm nearly triples query time, 38 ms to 103 ms. Whether two
 points justify that is a decision a latency budget makes, not a benchmark --
 but without the benchmark the question cannot even be posed.
 
@@ -466,16 +472,16 @@ verified to actually run.
 `main.py` was planned as a single entry point and dropped: `3_retrievers.py`
 already prints the comparison and `4_eval.py` the failure breakdown, so a
 wrapper would only re-run the 12-minute data build to produce output that
-already exists. The four numbered scripts are the interface.
+already exists. The six numbered scripts are the interface: 1 to 4 are the
+benchmark and need no account, 5 and 6 are the two augmentation experiments and
+need an OpenAI key.
 
-Planned next: re-measure every table with bge-base-en-v1.5 as the encoder, so
-the 0.89 figure can become the headline rather than a footnote; then a relevance judgement that admits
-more than one correct document per query, since that is what the surviving
-failures say is binding; then combining the two changes that worked, since it
-is not known whether they rescue the same four queries or different ones; time each retriever in
-isolation so the latency column can return; then replace the data source with GitHub Discussions or live
-StackOverflow, add score-based and time-decay reranking, and add doc2query and
-HyDE as further retrievers.
+Planned next: a relevance judgement that admits more than one correct document
+per query, since that is what the surviving failures say is binding; then
+combining the two changes that worked, since it is not known whether they
+rescue the same four queries or different ones; then replacing the data source
+with GitHub Discussions or live StackOverflow, and adding score-based and
+time-decay reranking.
 
 Chunking was considered and dropped: only 7.6% of documents exceed the
 embedding model's 512-token window, and those keep a median 77% of their text,
@@ -520,11 +526,12 @@ about retrieval over current library documentation do not follow directly.
 **Truncation discards content.** Answers are cut at 2,500 characters and queries
 at 600. If the matching passage sits past the cut, no retriever can find it.
 
-**The BM25 tokenizer is deliberately simple.** It lowercases and keeps runs of
-letters, digits and underscores, so `-1` and `1` collapse together and
-`ATSFontGetFileReference` stays one token that a search for `ATSFont` will not
-match. Whether this costs anything measurable should be read off `bad_cases.json`
-rather than assumed.
+**The BM25 tokenizer is still lossy.** It now emits each identifier whole and
+split, so a query naming `ATSFont` can match `ATSFontGetFileReference`, but it
+lowercases and keeps only letters, digits and underscores, so `-1` and `1`
+still collapse together and punctuation that carries meaning in code is
+dropped. Splitting identifiers improved ranking and found nothing new, so what
+is left of this limitation is unlikely to be worth much either.
 
 **Latency figures are CPU figures**, measured on an Intel Mac with the device
 pinned to cpu. An earlier version of this file claimed the machine had no MPS;
@@ -536,6 +543,7 @@ These numbers are meaningful relative to each other, not as production
 numbers.
 
 **One corpus, one query set, one embedding model.** Every conclusion here is
-conditional on that setup. The reranker finding in particular is a result about
-`ms-marco-MiniLM-L-6-v2` on StackOverflow Python answers, not about reranking
-in general.
+conditional on that setup. The reranker finding covers two independently
+trained models and both ways of combining them with the retriever, which rules
+out the obvious confounds, but it remains a result about answer-only
+StackOverflow Python content rather than about reranking in general.
